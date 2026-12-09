@@ -12,6 +12,12 @@ Design (winner patterns from the leaderboard study):
    want[] stamp array marks each source's targets. Fast path for M == 0,
    repeated query pairs are answered once, s == t is 0 without a search,
    and input is parsed with map(int, data.split()).
+4. v2: query pairs are deduplicated into a set of integer pair-keys
+   (pk = s * N + t) and grouped by sorting the ints, not (s, t, pk)
+   tuples: sorting ints is much faster than sorting tuples, and the
+   grouping loop derives s = pk // N, t = pk - s * N. Measured
+   ~11% faster in total than v1 over the 9-case local suite
+   (median-sum ~557 ms vs ~629 ms), practice and chain both improved.
 
 File I/O (per the rules): reads the single /input/<id>.in file and writes
 /output/<id>.out. MAKEFUN_INPUT_DIR / MAKEFUN_OUTPUT_DIR override the
@@ -46,10 +52,10 @@ def solve(data):
     for u, v, w in zip(us, vs, ws):
         adj[u].append((w << 15) | v)
 
-    # Dedup query pairs; group the unique pairs by source (sorted).
+    # Dedup query pairs into integer pair-keys (pk = s * n + t, which
+    # sorts by (s, t)); group the unique pairs by source via sorted ints.
     qkeys = []
     seen_pair = set()
-    uniq = []
     idx = end
     for _ in range(q):
         s = a[idx]
@@ -57,10 +63,8 @@ def solve(data):
         idx += 2
         pk = s * n + t
         qkeys.append(pk)
-        if pk not in seen_pair:
-            seen_pair.add(pk)
-            uniq.append((s, t, pk))
-    uniq.sort()
+        seen_pair.add(pk)
+    uniq = sorted(seen_pair)
 
     ans = {}
     dist = [0] * n
@@ -73,17 +77,18 @@ def solve(data):
     i = 0
     total = len(uniq)
     while i < total:
-        s = uniq[i][0]
+        s = uniq[i] // n
         j = i
-        while j < total and uniq[j][0] == s:
+        while j < total and uniq[j] // n == s:
             j += 1
         targets = uniq[i:j]
         i = j
-        if len(targets) == 1 and targets[0][1] == s:
-            ans[targets[0][2]] = 0
+        if len(targets) == 1 and targets[0] - s * n == s:
+            ans[targets[0]] = 0
             continue
         stamp += 1
-        for _, t, pk in targets:
+        for pk in targets:
+            t = pk - s * n
             want[t] = stamp
             want_pk[t] = pk
         seen[s] = stamp
@@ -111,7 +116,7 @@ def solve(data):
                     dist[v] = nd
                     push(heap, (nd << 15) | v)
         if remaining:
-            for _, t, pk in targets:
+            for pk in targets:
                 if pk not in ans:
                     ans[pk] = -1
     return '\n'.join(map(str, map(ans.__getitem__, qkeys))) + '\n'
